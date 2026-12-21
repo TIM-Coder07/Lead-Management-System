@@ -47,9 +47,17 @@ export function createAnalyzer({
 
 const analyze = createAnalyzer({
   primary: env.GEMINI_API_KEY
-    ? new GeminiProvider({ apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL, timeoutMs: env.AI_TIMEOUT_MS })
+    ? new GeminiProvider({
+        apiKey: env.GEMINI_API_KEY,
+        model: env.GEMINI_MODEL,
+        fallbackModels: env.GEMINI_FALLBACK_MODELS,
+        timeoutMs: env.AI_TIMEOUT_MS,
+      })
     : undefined,
   fallback: new RulesProvider(),
+  // Each attempt already walks through every backup model, so one extra round is enough
+  // and avoids burning free quota on repeated calls.
+  retries: env.GEMINI_FALLBACK_MODELS.length ? 1 : 2,
 });
 
 /** Background job: analyse one lead, save the result, alert sales if it is Hot */

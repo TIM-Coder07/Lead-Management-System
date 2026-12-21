@@ -2,7 +2,7 @@ import { ApiError } from "@google/genai";
 import { describe, expect, it, vi } from "vitest";
 import { createAnalyzer } from "../../src/modules/analysis/analysis.service";
 import { buildUserPrompt, classifyEmail, toAnalysisInput } from "../../src/modules/analysis/prompt";
-import { GeminiProvider } from "../../src/modules/analysis/providers/gemini.provider";
+import { GeminiProvider, thinkingConfigFor } from "../../src/modules/analysis/providers/gemini.provider";
 import type { AnalysisProvider } from "../../src/modules/analysis/providers/provider.types";
 import { RulesProvider } from "../../src/modules/analysis/providers/rules.provider";
 import { IntegrationError } from "../../src/shared/AppError";
@@ -131,5 +131,50 @@ describe("RulesProvider", () => {
     expect(result.score).toBeGreaterThanOrEqual(0);
     expect(result.score).toBeLessThanOrEqual(100);
     expect(["Hot", "Warm", "Cold"]).toContain(result.category);
+  });
+});
+
+describe("thinkingConfigFor", () => {
+  it("uses a low thinking level for Gemini 3+ and turns thinking off for 2.5 Flash", () => {
+    expect(thinkingConfigFor("gemini-3.8-flash")).toEqual({ thinkingLevel: "LOW" });
+    expect(thinkingConfigFor("gemini-2.5-flash")).toEqual({ thinkingBudget: 0 });
+    expect(thinkingConfigFor("gemini-2.0-flash")).toBeUndefined();
+  });
+});
+
+describe("GeminiProvider backup models", () => {
+  const providerWith = (generateContent: ReturnType<typeof vi.fn>) =>
+    new GeminiProvider({
+      apiKey: "fake",
+      model: "main-model",
+      fallbackModels: ["backup-1", "backup-2"],
+      timeoutMs: 1000,
+      client: { models: { generateContent } } as any,
+    });
+
+  it("switches to the next model when the main one is overloaded or out of quota", async () => {
+    const generateContent = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError({ message: "high demand", status: 503 }))
+      .mockRejectedValueOnce(new ApiError({ message: "quota", status: 429 }))
+      .mockResolvedValueOnce({ text: goodJson });
+
+    const result = await providerWith(generateContent).analyze(input);
+    expect(generateContent.mock.calls.map((c) => c[0].model)).toEqual(["main-model", "backup-1", "backup-2"]);
+    expect(result).toMatchObject({ provider: "gemini", model: "backup-2" });
+  });
+
+  it("does not try other models when the API key is wrong", async () => {
+    const generateContent = vi.fn().mockRejectedValue(new ApiError({ message: "bad key", status: 403 }));
+    const err = await providerWith(generateContent).analyze(input).catch((e) => e);
+    expect(generateContent).toHaveBeenCalledTimes(1);
+    expect(err).toMatchObject({ code: "AUTH" });
+  });
+
+  it("throws the last error when every model fails", async () => {
+    const generateContent = vi.fn().mockRejectedValue(new ApiError({ message: "high demand", status: 503 }));
+    const err = await providerWith(generateContent).analyze(input).catch((e) => e);
+    expect(generateContent).toHaveBeenCalledTimes(3);
+    expect(err).toMatchObject({ code: "UPSTREAM", retryable: true });
   });
 });

@@ -26,8 +26,14 @@ const schema = z.object({
 
   // AI: if no key is set, the app falls back to the rule based scorer
   GEMINI_API_KEY: optional,
-  GEMINI_MODEL: z.string().default("gemini-3.8-flash"),
-  AI_TIMEOUT_MS: z.coerce.number().int().positive().default(20000),
+  GEMINI_MODEL: z.string().trim().default("gemini-2.5-flash"),
+  // Backup models tried in order when the main one is overloaded, rate limited, slow or missing.
+  // Each model has its own free quota. Example: gemini-2.5-flash-lite,gemini-2.0-flash
+  GEMINI_FALLBACK_MODELS: z
+    .string()
+    .optional()
+    .transform((v) => (v ? v.split(",").map((m) => m.trim()).filter(Boolean) : [])),
+  AI_TIMEOUT_MS: z.coerce.number().int().positive().default(30000),
   ANALYSIS_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(2),
 
   // Third party integration: Telegram Bot API (optional)
